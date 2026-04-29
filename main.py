@@ -16,23 +16,38 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 def run_api_server():
     """启动API服务器"""
     import uvicorn
-    from src.api.main import app
+    from src.api.app import app
     
-    print("=" * 60)
-    print("  城市声景生态规划师 - API服务器")
-    print("=" * 60)
-    print("\nAPI文档地址:")
+    print("=" * 70)
+    print("  城市声景生态规划师 - API服务器 (重构版)")
+    print("=" * 70)
+    print("\n📋 架构改进:")
+    print("  ✓ Pydantic Settings 配置管理")
+    print("  ✓ 精细化错误处理 (9大类错误码)")
+    print("  ✓ 结构化日志与请求ID追踪")
+    print("  ✓ 异步任务队列 (Celery/Redis)")
+    print("  ✓ Prometheus 监控集成")
+    print("  ✓ 依赖注入容器")
+    print("  ✓ 真实Librosa信号处理")
+    print("  ✓ 预训练模型加载与版本管理")
+    
+    print("\n📁 API文档地址:")
     print("  - Swagger UI: http://localhost:8000/docs")
     print("  - ReDoc: http://localhost:8000/redoc")
-    print("\n可用端点:")
-    print("  - GET  /                      根路径")
-    print("  - GET  /api/health           健康检查")
-    print("  - POST /api/noise/analyze    噪音分析")
-    print("  - POST /api/predict/future   声环境预测")
-    print("  - POST /api/recommend/strategies  策略推荐")
-    print("  - POST /api/visualization/heatmap  热力图生成")
-    print("  - POST /api/integrated/analysis    综合分析")
-    print("=" * 60)
+    print("  - Metrics: http://localhost:9090/metrics")
+    
+    print("\n🔌 新增端点:")
+    print("  - POST /api/noise/analyze/async  异步音频分析")
+    print("  - GET  /api/tasks               任务列表")
+    print("  - GET  /api/tasks/{task_id}     任务状态查询")
+    print("  - GET  /api/models              模型信息")
+    print("  - GET  /metrics                 Prometheus指标")
+    
+    print("\n⚙️  配置文件:")
+    print("  - 复制 .env.example 为 .env")
+    print("  - 修改环境变量配置")
+    
+    print("=" * 70)
     
     uvicorn.run(app, host="0.0.0.0", port=8000)
 
