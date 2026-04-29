@@ -268,6 +268,118 @@ class MonitoringSettings(BaseSettings):
     health_check_interval_seconds: int = Field(default=30)
 
 
+class StreamingSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="STREAM_", case_sensitive=False)
+    
+    enabled: bool = Field(default=False)
+    broker_type: str = Field(default="kafka", description="kafka 或 rabbitmq")
+    
+    kafka_bootstrap_servers: List[str] = Field(
+        default_factory=lambda: ["localhost:9092"]
+    )
+    kafka_group_id: str = Field(default="soundscape-consumer-group")
+    kafka_auto_offset_reset: str = Field(default="latest")
+    kafka_max_poll_records: int = Field(default=100)
+    
+    rabbitmq_host: str = Field(default="localhost")
+    rabbitmq_port: int = Field(default=5672)
+    rabbitmq_username: str = Field(default="guest")
+    rabbitmq_password: str = Field(default="guest")
+    rabbitmq_vhost: str = Field(default="/")
+    rabbitmq_heartbeat: int = Field(default=60)
+    
+    audio_topic: str = Field(default="sensor-audio-data")
+    weather_topic: str = Field(default="weather-data")
+    people_flow_topic: str = Field(default="people-flow-data")
+    prediction_topic: str = Field(default="prediction-results")
+    notification_topic: str = Field(default="notifications")
+    
+    producer_max_request_size: int = Field(default=10485760)
+    producer_acks: str = Field(default="all")
+    producer_retries: int = Field(default=3)
+    producer_linger_ms: int = Field(default=5)
+    producer_batch_size: int = Field(default=16384)
+    
+    consumer_auto_commit: bool = Field(default=True)
+    consumer_commit_interval_ms: int = Field(default=5000)
+    consumer_session_timeout_ms: int = Field(default=30000)
+    
+    message_compression: str = Field(default="lz4")
+    message_max_bytes: int = Field(default=10485760)
+    
+    use_mock: bool = Field(default=True, description="是否使用内存模拟(开发环境)")
+    mock_buffer_size: int = Field(default=1000)
+
+
+class EnvironmentAdaptiveSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="ADAPTIVE_", case_sensitive=False)
+    
+    enabled: bool = Field(default=True)
+    
+    temperature_factor: float = Field(default=0.005)
+    humidity_factor: float = Field(default=0.003)
+    wind_factor: float = Field(default=0.01)
+    precipitation_factor: float = Field(default=0.02)
+    
+    temp_range_min: float = Field(default=-20.0)
+    temp_range_max: float = Field(default=40.0)
+    humidity_range_min: float = Field(default=0.0)
+    humidity_range_max: float = Field(default=100.0)
+    
+    base_noise_threshold_db: float = Field(default=55.0)
+    
+    morning_peak_threshold: float = Field(default=0.15)
+    evening_peak_threshold: float = Field(default=0.15)
+    night_threshold: float = Field(default=0.20)
+    
+    congestion_factor: float = Field(default=0.15)
+    pedestrian_factor: float = Field(default=0.05)
+    vehicle_factor: float = Field(default=0.08)
+    
+    adaptation_update_interval_seconds: int = Field(default=60)
+    historical_data_window_hours: int = Field(default=24)
+    
+    changchun_specific: Dict[str, float] = Field(
+        default_factory=lambda: {
+            "winter_temp_factor": 1.5,
+            "summer_humidity_factor": 1.3,
+            "peak_hour_amplification": 1.2,
+            "construction_zone_factor": 1.4
+        }
+    )
+
+
+class AdvancedFeaturesSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="FEATURES_", case_sensitive=False)
+    
+    mfcc_n_mfcc: int = Field(default=20)
+    mfcc_n_mels: int = Field(default=128)
+    mfcc_include_delta: bool = Field(default=True)
+    mfcc_include_delta_delta: bool = Field(default=True)
+    
+    spectral_features: bool = Field(default=True)
+    chroma_features: bool = Field(default=True)
+    tempo_features: bool = Field(default=True)
+    zero_crossing_features: bool = Field(default=True)
+    rms_features: bool = Field(default=True)
+    spectral_contrast: bool = Field(default=True)
+    spectral_flatness: bool = Field(default=True)
+    spectral_entropy: bool = Field(default=True)
+    
+    cnn_feature_extraction: bool = Field(default=True)
+    cnn_use_pretrained: bool = Field(default=True)
+    cnn_backbone: str = Field(default="mobilenetv2")
+    
+    hybrid_classifier_enabled: bool = Field(default=True)
+    rf_weight: float = Field(default=0.4)
+    cnn_weight: float = Field(default=0.6)
+    
+    augmentation_enabled: bool = Field(default=True)
+    augmentation_noise_level: float = Field(default=0.005)
+    augmentation_time_stretch_range: List[float] = Field(default_factory=lambda: [0.8, 1.2])
+    augmentation_pitch_shift_range: List[int] = Field(default_factory=lambda: [-2, 2])
+
+
 class ErrorSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="ERROR_", case_sensitive=False)
     
@@ -320,6 +432,9 @@ class AppSettings(BaseSettings):
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
     monitoring: MonitoringSettings = Field(default_factory=MonitoringSettings)
     error: ErrorSettings = Field(default_factory=ErrorSettings)
+    streaming: StreamingSettings = Field(default_factory=StreamingSettings)
+    adaptive: EnvironmentAdaptiveSettings = Field(default_factory=EnvironmentAdaptiveSettings)
+    advanced_features: AdvancedFeaturesSettings = Field(default_factory=AdvancedFeaturesSettings)
     
     @property
     def is_production(self) -> bool:
