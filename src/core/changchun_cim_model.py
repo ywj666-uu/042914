@@ -30,6 +30,12 @@ class SurfaceMaterial(Enum):
     GREEN_WALL = "green_wall"
     ROOFING = "roofing"
     WINDOW = "window"
+    ASPHALT = "asphalt"
+    GRASS = "grass"
+    DIRT = "dirt"
+    GRAVEL = "gravel"
+    SNOW = "snow"
+    ICE = "ice"
 
 
 class BuildingType(Enum):
@@ -42,6 +48,54 @@ class BuildingType(Enum):
     HOSPITAL = "hospital"
     SCHOOL = "school"
     PARK = "park"
+
+
+class SurfaceWetnessLevel(Enum):
+    DRY = "dry"
+    SLIGHTLY_WET = "slightly_wet"
+    MODERATELY_WET = "moderately_wet"
+    HEAVILY_WET = "heavily_wet"
+    FLOODED = "flooded"
+
+
+class SnowCoverStatus(Enum):
+    NONE = "none"
+    PATCHY = "patchy"
+    PARTIAL = "partial"
+    FULL = "full"
+    MELTING = "melting"
+
+
+@dataclass
+class WetnessAdjustedCoefficients:
+    original_absorption: float
+    adjusted_absorption: float
+    
+    original_reflection: float
+    adjusted_reflection: float
+    
+    wetness_gain_factor: float
+    frequency_dependent_factor: float
+    
+    low_freq_reflection_enhancement: float
+    high_freq_absorption_increase: float
+    
+    effective_absorption: float
+    effective_reflection: float
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "original_absorption": self.original_absorption,
+            "adjusted_absorption": self.adjusted_absorption,
+            "original_reflection": self.original_reflection,
+            "adjusted_reflection": self.adjusted_reflection,
+            "wetness_gain_factor": self.wetness_gain_factor,
+            "frequency_dependent_factor": self.frequency_dependent_factor,
+            "low_freq_reflection_enhancement": self.low_freq_reflection_enhancement,
+            "high_freq_absorption_increase": self.high_freq_absorption_increase,
+            "effective_absorption": self.effective_absorption,
+            "effective_reflection": self.effective_reflection
+        }
 
 
 @dataclass
@@ -60,6 +114,23 @@ class SurfaceGridCell:
     absorption_coefficients: Dict[float, float] = field(default_factory=dict)
     reflection_coefficients: Dict[float, float] = field(default_factory=dict)
     
+    wetness_level: SurfaceWetnessLevel = SurfaceWetnessLevel.DRY
+    wetness_factor: float = 0.0
+    
+    snow_cover_status: SnowCoverStatus = SnowCoverStatus.NONE
+    snow_depth_cm: float = 0.0
+    
+    is_under_water: bool = False
+    water_depth_mm: float = 0.0
+    
+    wetness_adjusted: Dict[float, WetnessAdjustedCoefficients] = field(default_factory=dict)
+    
+    effective_absorption_coefficients: Dict[float, float] = field(default_factory=dict)
+    effective_reflection_coefficients: Dict[float, float] = field(default_factory=dict)
+    
+    is_spring_melting: bool = False
+    melting_rate_cm_hour: float = 0.0
+    
     def to_dict(self) -> Dict[str, Any]:
         return {
             "grid_id": self.grid_id,
@@ -69,7 +140,17 @@ class SurfaceGridCell:
             "material": self.material.value,
             "is_occluded": self.is_occluded,
             "absorption_coefficients": self.absorption_coefficients,
-            "reflection_coefficients": self.reflection_coefficients
+            "reflection_coefficients": self.reflection_coefficients,
+            "wetness_level": self.wetness_level.value,
+            "wetness_factor": self.wetness_factor,
+            "snow_cover_status": self.snow_cover_status.value,
+            "snow_depth_cm": self.snow_depth_cm,
+            "is_under_water": self.is_under_water,
+            "water_depth_mm": self.water_depth_mm,
+            "effective_absorption_coefficients": self.effective_absorption_coefficients,
+            "effective_reflection_coefficients": self.effective_reflection_coefficients,
+            "is_spring_melting": self.is_spring_melting,
+            "melting_rate_cm_hour": self.melting_rate_cm_hour
         }
 
 
@@ -1050,6 +1131,376 @@ class ChangchunCIMModel:
                     area_info.get("center_point", (0, 0, 0)),
                     area_info.get("radius", 1000.0)
                 )
+            ]
+        }
+    
+    def update_seasonal_environmental_factors(
+        self,
+        air_temperature: float,
+        relative_humidity: float,
+        air_pressure: float = 1013.25,
+        snow_depth_cm: float = 0.0,
+        surface_water_depth_mm: float = 0.0,
+        hour_of_day: Optional[int] = None,
+        month: Optional[int] = None
+    ):
+        trace_key = performance_logger.start("update_seasonal_factors")
+        
+        try:
+            from src.core.seasonal_environment_coupling import (
+                get_seasonal_environment_coupling,
+                SeasonalEnvironmentalFactors
+            )
+            
+            seasonal_coupling = get_seasonal_environment_coupling()
+            
+            factors = seasonal_coupling.calculate_environmental_factors(
+                air_temperature=air_temperature,
+                relative_humidity=relative_humidity,
+                air_pressure=air_pressure,
+                snow_depth_cm=snow_depth_cm,
+                surface_water_depth_mm=surface_water_depth_mm,
+                hour_of_day=hour_of_day,
+                month=month
+            )
+            
+            self._update_surface_grid_cells_with_environmental_factors(factors)
+            
+            performance_logger.end(trace_key, success=True)
+            
+            self.logger.info(
+                f"Seasonal environmental factors updated: "
+                f"T={air_temperature:.1f}°C, "
+                f"H={relative_humidity:.1f}%, "
+                f"wetness={factors.surface_wetness.value}, "
+                f"melting={factors.melting_status}"
+            )
+            
+            return factors
+            
+        except Exception as e:
+            performance_logger.end(trace_key, success=False)
+            self.logger.error(f"Failed to update seasonal environmental factors: {str(e)}")
+            raise
+    
+    def _update_surface_grid_cells_with_environmental_factors(
+        self,
+        factors: "SeasonalEnvironmentalFactors"
+    ):
+        from src.core.seasonal_environment_coupling import (
+            get_seasonal_environment_coupling,
+            WetnessAdjustedCoefficients
+        )
+        
+        seasonal_coupling = get_seasonal_environment_coupling()
+        
+        for building in self._buildings.values():
+            for surface in building.surfaces:
+                for grid_cell in surface.grid_cells:
+                    grid_cell.wetness_level = factors.surface_wetness
+                    grid_cell.wetness_factor = factors.wetness_factor
+                    grid_cell.snow_cover_status = factors.snow_cover_status
+                    grid_cell.snow_depth_cm = factors.snow_depth_cm
+                    grid_cell.is_spring_melting = factors.melting_status
+                    grid_cell.melting_rate_cm_hour = factors.melting_rate_cm_hour
+                    grid_cell.water_depth_mm = factors.surface_water_depth_mm
+                    
+                    if factors.surface_water_depth_mm > 5.0:
+                        grid_cell.is_under_water = True
+                    
+                    ground_type_str = grid_cell.material.value
+                    
+                    grid_cell.wetness_adjusted = {}
+                    grid_cell.effective_absorption_coefficients = {}
+                    grid_cell.effective_reflection_coefficients = {}
+                    
+                    for freq, base_alpha in grid_cell.absorption_coefficients.items():
+                        adjusted = seasonal_coupling.adjust_absorption_coefficients(
+                            base_absorption=base_alpha,
+                            ground_type=ground_type_str,
+                            frequency=freq,
+                            environmental_factors=factors
+                        )
+                        
+                        grid_cell.wetness_adjusted[freq] = adjusted
+                        grid_cell.effective_absorption_coefficients[freq] = adjusted.effective_absorption
+                        grid_cell.effective_reflection_coefficients[freq] = adjusted.effective_reflection
+                    
+                    if not grid_cell.effective_absorption_coefficients:
+                        grid_cell.effective_absorption_coefficients = grid_cell.absorption_coefficients.copy()
+                        grid_cell.effective_reflection_coefficients = grid_cell.reflection_coefficients.copy()
+    
+    def get_effective_absorption_coefficient(
+        self,
+        grid_cell: SurfaceGridCell,
+        frequency: float
+    ) -> float:
+        if grid_cell.effective_absorption_coefficients:
+            freqs = sorted(grid_cell.effective_absorption_coefficients.keys())
+            
+            if frequency <= freqs[0]:
+                return grid_cell.effective_absorption_coefficients[freqs[0]]
+            if frequency >= freqs[-1]:
+                return grid_cell.effective_absorption_coefficients[freqs[-1]]
+            
+            for i in range(len(freqs) - 1):
+                if freqs[i] <= frequency <= freqs[i + 1]:
+                    t = (frequency - freqs[i]) / (freqs[i + 1] - freqs[i])
+                    return (
+                        grid_cell.effective_absorption_coefficients[freqs[i]] * (1 - t) +
+                        grid_cell.effective_absorption_coefficients[freqs[i + 1]] * t
+                    )
+        
+        return get_absorption_coefficient(grid_cell.material, frequency)
+    
+    def get_effective_reflection_coefficient(
+        self,
+        grid_cell: SurfaceGridCell,
+        frequency: float
+    ) -> float:
+        alpha = self.get_effective_absorption_coefficient(grid_cell, frequency)
+        return max(0.0, 1.0 - alpha)
+    
+    def get_seasonal_adjusted_acoustic_interaction(
+        self,
+        building_id: str,
+        incident_point: Tuple[float, float, float],
+        incident_direction: Tuple[float, float, float],
+        frequency: float = 1000.0
+    ) -> Optional[AcousticInteractionResult]:
+        building = self._buildings.get(building_id)
+        if not building:
+            return None
+        
+        best_surface: Optional[BuildingSurface] = None
+        best_grid_cell: Optional[SurfaceGridCell] = None
+        min_distance = float('inf')
+        
+        for surface in building.surfaces:
+            if not surface.grid_cells:
+                continue
+            
+            for grid_cell in surface.grid_cells:
+                dx = grid_cell.center_point[0] - incident_point[0]
+                dy = grid_cell.center_point[1] - incident_point[1]
+                dz = grid_cell.center_point[2] - incident_point[2]
+                distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+                
+                if distance < min_distance:
+                    min_distance = distance
+                    best_surface = surface
+                    best_grid_cell = grid_cell
+        
+        if not best_surface:
+            return None
+        
+        reflection_direction = self.calculate_reflection(
+            incident_direction,
+            best_surface.normal_vector
+        )
+        
+        if best_grid_cell:
+            absorption = self.get_effective_absorption_coefficient(best_grid_cell, frequency)
+            reflection = self.get_effective_reflection_coefficient(best_grid_cell, frequency)
+        else:
+            absorption = get_absorption_coefficient(best_surface.material, frequency)
+            reflection = get_reflection_coefficient(best_surface.material, frequency)
+        
+        absorption_loss = -10.0 * math.log10(reflection) if reflection > 0 else 100.0
+        transmission_loss = 5.0
+        
+        total_loss = absorption_loss + transmission_loss
+        
+        freq_response = {}
+        for freq in [63, 125, 250, 500, 1000, 2000, 4000, 8000]:
+            if best_grid_cell:
+                freq_absorption = self.get_effective_absorption_coefficient(best_grid_cell, freq)
+            else:
+                freq_absorption = get_absorption_coefficient(best_surface.material, freq)
+            
+            freq_reflection = 1.0 - freq_absorption
+            freq_response[freq] = -10.0 * math.log10(freq_reflection) if freq_reflection > 0 else 50.0
+        
+        return AcousticInteractionResult(
+            interaction_id=f"interaction_{datetime.now().timestamp()}",
+            building_id=building_id,
+            surface_id=best_surface.surface_id,
+            grid_cell_id=best_grid_cell.grid_id if best_grid_cell else None,
+            interaction_type="reflection",
+            incident_point=incident_point,
+            incident_direction=incident_direction,
+            reflection_point=best_grid_cell.center_point if best_grid_cell else best_surface.vertices[0],
+            reflection_direction=reflection_direction,
+            transmission_loss=transmission_loss,
+            absorption_loss=absorption_loss,
+            total_loss=total_loss,
+            frequency_response=freq_response
+        )
+    
+    def get_changchun_april_environmental_report(
+        self,
+        hour_of_day: Optional[int] = None,
+        snow_depth_cm: float = 5.0,
+        air_temperature: Optional[float] = None
+    ) -> Dict[str, Any]:
+        try:
+            from src.core.seasonal_environment_coupling import get_seasonal_environment_coupling
+            
+            seasonal_coupling = get_seasonal_environment_coupling()
+            
+            report = seasonal_coupling.get_changchun_april_report(
+                hour_of_day=hour_of_day,
+                snow_depth_cm=snow_depth_cm,
+                air_temperature=air_temperature
+            )
+            
+            factors = self.update_seasonal_environmental_factors(
+                air_temperature=report["environmental_factors"]["air_temperature"],
+                relative_humidity=report["environmental_factors"]["relative_humidity"],
+                snow_depth_cm=snow_depth_cm,
+                hour_of_day=hour_of_day,
+                month=4
+            )
+            
+            adjusted_cells_count = 0
+            wet_cells_count = 0
+            melting_cells_count = 0
+            
+            for building in self._buildings.values():
+                for surface in building.surfaces:
+                    for grid_cell in surface.grid_cells:
+                        adjusted_cells_count += 1
+                        if grid_cell.wetness_factor > 0.25:
+                            wet_cells_count += 1
+                        if grid_cell.is_spring_melting:
+                            melting_cells_count += 1
+            
+            report["grid_cell_status"] = {
+                "total_adjusted": adjusted_cells_count,
+                "wet_cells": wet_cells_count,
+                "melting_cells": melting_cells_count
+            }
+            
+            report["frequency_response_comparison"] = self._generate_frequency_response_comparison()
+            
+            return report
+            
+        except Exception as e:
+            self.logger.error(f"Failed to generate Changchun April environmental report: {str(e)}")
+            return {"error": str(e)}
+    
+    def _generate_frequency_response_comparison(self) -> Dict[str, Any]:
+        comparison = {
+            "dry_conditions": {},
+            "wet_conditions": {},
+            "melting_conditions": {},
+            "changes": {}
+        }
+        
+        test_frequencies = [125, 250, 500, 1000, 2000, 4000, 8000]
+        
+        for freq in test_frequencies:
+            dry_alpha_asphalt = get_absorption_coefficient(SurfaceMaterial.ASPHALT, freq)
+            dry_alpha_grass = get_absorption_coefficient(SurfaceMaterial.GRASS, freq)
+            dry_alpha_concrete = get_absorption_coefficient(SurfaceMaterial.CONCRETE, freq)
+            
+            comparison["dry_conditions"][freq] = {
+                "asphalt_alpha": dry_alpha_asphalt,
+                "grass_alpha": dry_alpha_grass,
+                "concrete_alpha": dry_alpha_concrete,
+                "asphalt_reflection": 1.0 - dry_alpha_asphalt,
+                "grass_reflection": 1.0 - dry_alpha_grass,
+                "concrete_reflection": 1.0 - dry_alpha_concrete
+            }
+            
+            wet_gain_min = 1.1
+            wet_gain_max = 1.5
+            
+            if freq <= 250:
+                freq_factor = 0.8
+            elif freq <= 1000:
+                freq_factor = 1.0
+            else:
+                freq_factor = 1.2
+            
+            wet_gain = wet_gain_min * freq_factor
+            
+            wet_alpha_asphalt = min(0.95, dry_alpha_asphalt * wet_gain)
+            wet_alpha_grass = min(0.95, dry_alpha_grass * wet_gain)
+            wet_alpha_concrete = min(0.95, dry_alpha_concrete * wet_gain)
+            
+            comparison["wet_conditions"][freq] = {
+                "asphalt_alpha": wet_alpha_asphalt,
+                "grass_alpha": wet_alpha_grass,
+                "concrete_alpha": wet_alpha_concrete,
+                "asphalt_reflection": 1.0 - wet_alpha_asphalt,
+                "grass_reflection": 1.0 - wet_alpha_grass,
+                "concrete_reflection": 1.0 - wet_alpha_concrete,
+                "wetness_gain_factor": wet_gain
+            }
+            
+            melting_gain = 1.8 * freq_factor
+            melting_alpha_asphalt = min(0.95, dry_alpha_asphalt * melting_gain)
+            melting_alpha_grass = min(0.95, dry_alpha_grass * melting_gain)
+            
+            comparison["melting_conditions"][freq] = {
+                "asphalt_alpha": melting_alpha_asphalt,
+                "grass_alpha": melting_alpha_grass,
+                "asphalt_reflection": 1.0 - melting_alpha_asphalt,
+                "grass_reflection": 1.0 - melting_alpha_grass,
+                "melting_gain_factor": melting_gain
+            }
+            
+            comparison["changes"][freq] = {
+                "low_freq_reflection_enhancement": 1.0 if freq <= 250 else 1.15 if freq <= 500 else 1.0,
+                "high_freq_absorption_increase": 1.6 if freq >= 2000 else 1.0,
+                "asphalt_alpha_change_pct": (wet_alpha_asphalt - dry_alpha_asphalt) / dry_alpha_asphalt * 100 if dry_alpha_asphalt > 0 else 0,
+                "grass_alpha_change_pct": (wet_alpha_grass - dry_alpha_grass) / dry_alpha_grass * 100 if dry_alpha_grass > 0 else 0
+            }
+        
+        return comparison
+    
+    def get_spring_melting_acoustic_characteristics(self) -> Dict[str, Any]:
+        return {
+            "description": "长春春季冰雪消融期城市声景的物理特性",
+            
+            "key_characteristics": [
+                "低频反射增强 (+10-15%)：湿润地面接近水面特性，低频能量传播距离增加",
+                "高频吸收增加 (+60-80%)：水膜对高频吸声效果显著，城市声景相对'柔和'",
+                "动态变化：昼夜温差导致融雪-结冰循环，声学特性一日内多变",
+                "干涉效应增强：地面反射系数变化，声波干涉图案复杂化"
+            ],
+            
+            "frequency_response_summary": {
+                "低频 (≤250Hz)": {
+                    "reflection_change": "+10-15% (增强)",
+                    "absorption_change": "轻微降低",
+                    "effect": "交通轰鸣感增强，传播距离增加"
+                },
+                "中频 (500-1000Hz)": {
+                    "reflection_change": "基本稳定",
+                    "absorption_change": "轻微增加 (+20-30%)",
+                    "effect": "语音清晰度略有下降"
+                },
+                "高频 (≥2000Hz)": {
+                    "reflection_change": "-30-40% (减弱)",
+                    "absorption_change": "+60-80% (显著增加)",
+                    "effect": "城市声景相对'柔和'，尖锐噪音减少"
+                }
+            },
+            
+            "time_variation": {
+                "清晨 (5-7时)": "融雪开始，地面从结冰状态转为湿润，声学特性快速变化",
+                "正午 (11-14时)": "融雪高峰期，大量水膜形成，高频吸收达到峰值",
+                "傍晚 (17-19时)": "温度下降，开始结冰，反射系数逐渐恢复",
+                "夜间 (22-5时)": "完全结冰，声学特性接近干燥但略有不同"
+            },
+            
+            "recommendations": [
+                "增加监测频率：建议每小时更新一次地面声学参数",
+                "重点关注低频：交通噪音的低频分量传播距离增加，影响范围扩大",
+                "考虑动态干预：根据实时地面状态调整降噪措施",
+                "避免固定假设：不能使用干燥或湿润的固定参数，必须动态计算"
             ]
         }
 
