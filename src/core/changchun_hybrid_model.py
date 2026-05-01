@@ -41,7 +41,6 @@ from src.core.acoustic_inversion_engine import (
     SoundscapePrediction,
     InversionGridCell,
     calculate_sound_speed,
-    calculate_snow_reflection,
     BASE_ABSORPTION_COEFFICIENTS,
     get_acoustic_inversion_engine
 )
@@ -345,9 +344,22 @@ class ChangchunHybridModel:
             if traffic_events:
                 recommendations.append(f"预计将发生 {len(traffic_events)} 次交通高峰噪声事件，建议提前疏导交通。")
         
-        if inverted_params.get("snow_depth", {}).get("mean", 0) > 2:
-            snow_mean = inverted_params["snow_depth"]["mean"]
-            recommendations.append(f"当前积雪覆盖平均深度 {snow_mean:.1f}cm，吸声系数已根据融雪状态动态调整。")
+        building_stats = inverted_params.get("building_facade", {})
+        if building_stats.get("historic_building_count", 0) > 0:
+            historic_count = building_stats["historic_building_count"]
+            building_cells = building_stats.get("total_building_cells", 0)
+            recommendations.append(f"区域内有 {historic_count} 个历史保护建筑网格单元 (总建筑单元: {building_cells})，其外墙吸声系数已根据建筑年代和材质动态调整。")
+        
+        vegetation_stats = inverted_params.get("vegetation", {})
+        if vegetation_stats.get("total_vegetation_cells", 0) > 0:
+            veg_density = vegetation_stats.get("density_stats", {}).get("mean", 0)
+            recommendations.append(f"区域植被覆盖网格单元: {vegetation_stats['total_vegetation_cells']}, 平均植被密度: {veg_density:.1%}，对吸声有显著贡献。")
+        
+        crowd_stats = inverted_params.get("crowd_density", {})
+        if crowd_stats.get("cells_with_crowd", 0) > 0:
+            crowd_density = crowd_stats.get("stats", {}).get("mean", 0)
+            if crowd_density > 0.1:
+                recommendations.append(f"区域人流密度较高 (平均 {crowd_density:.2f} 人/平方米)，人群对噪音有吸收作用。")
         
         if forecast.avg_sound_level > 70:
             recommendations.append(f"平均声景水平 {forecast.avg_sound_level:.1f} dB(A) 偏高，建议增加绿色降噪措施或调整交通配时。")
@@ -475,22 +487,29 @@ class ChangchunHybridModel:
             "model_type": "Hybrid (Physics-Informed Neural Network + Data-Driven)",
             "physics_equations": "Helmholtz Equation (频域) / Wave Equation (时域)",
             "inversion_parameters": [
-                "snow_distribution (积雪分布)",
+                "building_absorption (建筑立面吸声系数)",
+                "reflection_phase (反射相位)",
+                "vegetation_density (植被密度)",
+                "crowd_density (人流密度)",
+                "frequency_dependent_absorption (频率依赖吸声系数)",
                 "absorption_coefficient (吸声系数)",
                 "sound_speed (声速)"
             ],
             "physics_constraints": [
                 "Helmholtz equation residual",
                 "Boundary conditions",
-                "Initial conditions"
+                "Initial conditions",
+                "Building facade reflection models"
             ],
             "data_sources": [
                 "Acoustic sensors (声学传感器)",
                 "Temperature (温度)",
                 "Humidity (湿度)",
-                "Snow depth (积雪深度)",
                 "Ground moisture (地面湿度)",
-                "Wind speed (风速)"
+                "Wind speed (风速)",
+                "Building facade materials (建筑立面材质)",
+                "Vegetation density (植被密度)",
+                "Crowd density (人流密度)"
             ]
         }
         
@@ -522,11 +541,25 @@ class ChangchunHybridModel:
         
         inverted_params = output.inverted_parameters
         
-        snow_mean = inverted_params.get("snow_depth", {}).get("mean", 0)
-        if snow_mean > 5:
-            insights.append(f"积雪覆盖较深 (平均 {snow_mean:.1f}cm)，吸声系数已显著增加。")
-        elif snow_mean > 0:
-            insights.append(f"部分区域有积雪覆盖 (平均 {snow_mean:.1f}cm)。")
+        building_stats = inverted_params.get("building_facade", {})
+        if building_stats.get("historic_building_count", 0) > 0:
+            historic_count = building_stats["historic_building_count"]
+            building_cells = building_stats.get("total_building_cells", 0)
+            insights.append(f"区域内有 {historic_count} 个历史保护建筑网格单元 (总建筑单元: {building_cells})，其外墙吸声系数已根据建筑年代和材质动态调整。")
+        
+        vegetation_stats = inverted_params.get("vegetation", {})
+        if vegetation_stats.get("total_vegetation_cells", 0) > 0:
+            veg_cells = vegetation_stats["total_vegetation_cells"]
+            veg_density = vegetation_stats.get("density_stats", {}).get("mean", 0)
+            if veg_density > 0.5:
+                insights.append(f"区域植被茂盛 ({veg_cells} 个网格单元, 平均密度 {veg_density:.1%})，对吸声有显著贡献。")
+        
+        crowd_stats = inverted_params.get("crowd_density", {})
+        if crowd_stats.get("cells_with_crowd", 0) > 0:
+            crowd_cells = crowd_stats["cells_with_crowd"]
+            crowd_density = crowd_stats.get("stats", {}).get("mean", 0)
+            if crowd_density > 0.1:
+                insights.append(f"区域人流密度较高 ({crowd_cells} 个网格单元, 平均 {crowd_density:.2f} 人/平方米)，人群对噪音有吸收作用。")
         
         absorption_mean = inverted_params.get("absorption_coefficient", {}).get("mean", 0)
         if absorption_mean > 0.3:

@@ -39,6 +39,255 @@ class InversionParameterType(Enum):
     SOUND_SPEED = "sound_speed"
     DENSITY = "density"
     ATTENUATION = "attenuation"
+    
+    BUILDING_ABSORPTION = "building_absorption"
+    REFLECTION_PHASE = "reflection_phase"
+    VEGETATION_DENSITY = "vegetation_density"
+    CROWD_DENSITY = "crowd_density"
+    FREQUENCY_DEPENDENT_ABSORPTION = "frequency_dependent_absorption"
+    BUILDING_FACADE_MATERIAL = "building_facade_material"
+
+
+class BuildingFacadeMaterialType(Enum):
+    BRICK = "brick"
+    GLASS_CURTAIN_WALL = "glass_curtain_wall"
+    HISTORIC_BUILDING = "historic_building"
+    CONCRETE = "concrete"
+    METAL = "metal"
+    WOOD = "wood"
+    COMPOSITE = "composite"
+    STONE = "stone"
+    TILE = "tile"
+
+
+@dataclass
+class FrequencyDependentAbsorption:
+    frequency: float
+    
+    absorption_coefficient: float
+    
+    reflection_coefficient: float
+    
+    reflection_phase: float
+    
+    transmission_coefficient: float = 0.0
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "frequency": self.frequency,
+            "absorption_coefficient": self.absorption_coefficient,
+            "reflection_coefficient": self.reflection_coefficient,
+            "reflection_phase": self.reflection_phase,
+            "transmission_coefficient": self.transmission_coefficient
+        }
+
+
+@dataclass
+class BuildingFacadeConfig:
+    material_type: BuildingFacadeMaterialType
+    
+    material_name: str = ""
+    
+    base_absorption_1khz: float = 0.05
+    
+    frequency_absorption: Dict[float, FrequencyDependentAbsorption] = field(default_factory=dict)
+    
+    surface_roughness: float = 0.1
+    
+    facade_age_years: float = 0.0
+    
+    is_historic_protected: bool = False
+    
+    vegetation_coverage: float = 0.0
+    
+    crowd_adjacent_density: float = 0.0
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "material_type": self.material_type.value,
+            "material_name": self.material_name,
+            "base_absorption_1khz": self.base_absorption_1khz,
+            "frequency_absorption": {k: v.to_dict() for k, v in self.frequency_absorption.items()},
+            "surface_roughness": self.surface_roughness,
+            "facade_age_years": self.facade_age_years,
+            "is_historic_protected": self.is_historic_protected,
+            "vegetation_coverage": self.vegetation_coverage,
+            "crowd_adjacent_density": self.crowd_adjacent_density
+        }
+
+
+CHANGCHUN_BUILDING_FACADE_CONFIGS: Dict[BuildingFacadeMaterialType, BuildingFacadeConfig] = {
+    BuildingFacadeMaterialType.BRICK: BuildingFacadeConfig(
+        material_type=BuildingFacadeMaterialType.BRICK,
+        material_name="红砖",
+        base_absorption_1khz=0.07,
+        surface_roughness=0.3,
+        is_historic_protected=False
+    ),
+    
+    BuildingFacadeMaterialType.GLASS_CURTAIN_WALL: BuildingFacadeConfig(
+        material_type=BuildingFacadeMaterialType.GLASS_CURTAIN_WALL,
+        material_name="玻璃幕墙",
+        base_absorption_1khz=0.02,
+        surface_roughness=0.05,
+        is_historic_protected=False
+    ),
+    
+    BuildingFacadeMaterialType.HISTORIC_BUILDING: BuildingFacadeConfig(
+        material_type=BuildingFacadeMaterialType.HISTORIC_BUILDING,
+        material_name="历史保护建筑外墙",
+        base_absorption_1khz=0.08,
+        surface_roughness=0.5,
+        facade_age_years=80.0,
+        is_historic_protected=True
+    ),
+    
+    BuildingFacadeMaterialType.CONCRETE: BuildingFacadeConfig(
+        material_type=BuildingFacadeMaterialType.CONCRETE,
+        material_name="混凝土",
+        base_absorption_1khz=0.05,
+        surface_roughness=0.15,
+        is_historic_protected=False
+    ),
+    
+    BuildingFacadeMaterialType.METAL: BuildingFacadeConfig(
+        material_type=BuildingFacadeMaterialType.METAL,
+        material_name="金属面板",
+        base_absorption_1khz=0.02,
+        surface_roughness=0.1,
+        is_historic_protected=False
+    ),
+    
+    BuildingFacadeMaterialType.STONE: BuildingFacadeConfig(
+        material_type=BuildingFacadeMaterialType.STONE,
+        material_name="石材",
+        base_absorption_1khz=0.06,
+        surface_roughness=0.4,
+        is_historic_protected=False
+    ),
+    
+    BuildingFacadeMaterialType.COMPOSITE: BuildingFacadeConfig(
+        material_type=BuildingFacadeMaterialType.COMPOSITE,
+        material_name="复合材料",
+        base_absorption_1khz=0.04,
+        surface_roughness=0.12,
+        is_historic_protected=False
+    )
+}
+
+
+def initialize_frequency_absorption(
+    base_absorption: float,
+    frequencies: List[float] = None
+) -> Dict[float, FrequencyDependentAbsorption]:
+    if frequencies is None:
+        frequencies = [63, 125, 250, 500, 1000, 2000, 4000, 8000]
+    
+    freq_absorption = {}
+    
+    for freq in frequencies:
+        if freq <= 125:
+            alpha_factor = 0.5
+        elif freq <= 500:
+            alpha_factor = 0.7
+        elif freq <= 1000:
+            alpha_factor = 1.0
+        elif freq <= 2000:
+            alpha_factor = 1.1
+        elif freq <= 4000:
+            alpha_factor = 1.2
+        else:
+            alpha_factor = 1.3
+        
+        absorption = base_absorption * alpha_factor
+        absorption = min(0.95, max(0.01, absorption))
+        
+        reflection = 1.0 - absorption
+        
+        if freq <= 250:
+            phase = 0.1
+        elif freq <= 1000:
+            phase = 0.3
+        else:
+            phase = 0.5
+        
+        freq_absorption[freq] = FrequencyDependentAbsorption(
+            frequency=freq,
+            absorption_coefficient=absorption,
+            reflection_coefficient=reflection,
+            reflection_phase=phase
+        )
+    
+    return freq_absorption
+
+
+for material_type, config in CHANGCHUN_BUILDING_FACADE_CONFIGS.items():
+    config.frequency_absorption = initialize_frequency_absorption(
+        config.base_absorption_1khz
+    )
+
+
+@dataclass
+class VegetationDensityConfig:
+    density_factor: float = 0.5
+    
+    leaf_area_index: float = 2.0
+    
+    height_meters: float = 3.0
+    
+    type_name: str = "deciduous"
+    
+    season_factor: float = 1.0
+    
+    absorption_multiplier: float = 1.5
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "density_factor": self.density_factor,
+            "leaf_area_index": self.leaf_area_index,
+            "height_meters": self.height_meters,
+            "type_name": self.type_name,
+            "season_factor": self.season_factor,
+            "absorption_multiplier": self.absorption_multiplier
+        }
+
+
+@dataclass
+class CrowdDensityConfig:
+    people_per_square_meter: float = 0.0
+    
+    crowd_absorption_per_person: float = 0.005
+    
+    is_rush_hour: bool = False
+    
+    density_factor: float = 1.0
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "people_per_square_meter": self.people_per_square_meter,
+            "crowd_absorption_per_person": self.crowd_absorption_per_person,
+            "is_rush_hour": self.is_rush_hour,
+            "density_factor": self.density_factor
+        }
+
+
+CHANGCHUN_MAY_VEGETATION_CONFIG = VegetationDensityConfig(
+    density_factor=0.8,
+    leaf_area_index=3.5,
+    height_meters=4.0,
+    type_name="deciduous_full_leaf",
+    season_factor=1.2,
+    absorption_multiplier=1.8
+)
+
+CHANGCHUN_SUMMER_VEGETATION_CONFIG = VegetationDensityConfig(
+    density_factor=0.9,
+    leaf_area_index=4.0,
+    height_meters=4.5,
+    type_name="deciduous_dense",
+    season_factor=1.3,
+    absorption_multiplier=2.0
+)
 
 
 @dataclass
