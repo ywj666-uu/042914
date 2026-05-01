@@ -1,7 +1,7 @@
 """
 声学反演模块
 使用PINN神经网络反演未知参数
-支持非均匀积雪分布和复杂建筑立面吸声系数
+支持复杂建筑立面吸声系数、人流密度、植被密度
 实现从"经验模型驱动"向"数据与物理双驱动"的跨越
 """
 
@@ -35,7 +35,14 @@ from src.core.acoustics_pinn import (
     CrowdDensityConfig,
     CHANGCHUN_MAY_VEGETATION_CONFIG,
     CHANGCHUN_SUMMER_VEGETATION_CONFIG,
-    initialize_frequency_absorption
+    initialize_frequency_absorption,
+    SpecialEventType,
+    TimeSensitiveFactor,
+    CHANGCHUN_SPECIAL_EVENT_CONFIGS,
+    MaterialBasedGridConfig,
+    CHANGCHUN_MATERIAL_GRID_CONFIGS,
+    ZoneBasedPartition,
+    RealTimeEnvironmentalContext
 )
 
 from src.core.sensor_data_manager import (
@@ -424,21 +431,53 @@ class AcousticInversionEngine:
                     
                     ground_type = self._estimate_ground_type(area_id, lat, lon, h)
                     
+                    is_building = h < 10.0 and ground_type in ["concrete", "brick", "glass", "metal"]
+                    is_vegetation = ground_type == "grass" and h < 5.0
+                    
+                    building_material = BuildingFacadeMaterialType.CONCRETE
+                    is_historic = False
+                    
+                    if ground_type == "glass":
+                        building_material = BuildingFacadeMaterialType.GLASS_CURTAIN_WALL
+                    elif ground_type == "brick":
+                        building_material = BuildingFacadeMaterialType.BRICK
+                        if h > 10.0 and (i + j) % 5 == 0:
+                            building_material = BuildingFacadeMaterialType.HISTORIC_BUILDING
+                            is_historic = True
+                    elif ground_type == "metal":
+                        building_material = BuildingFacadeMaterialType.METAL
+                    
+                    facade_config = CHANGCHUN_BUILDING_FACADE_CONFIGS.get(
+                        building_material,
+                        CHANGCHUN_BUILDING_FACADE_CONFIGS[BuildingFacadeMaterialType.CONCRETE]
+                    )
+                    
                     cell = InversionGridCell(
                         cell_id=cell_id,
                         center=(float(lat), float(lon), float(h)),
                         size=grid_resolution,
                         grid_index=(i, j, k),
-                        snow_depth=0.0,
-                        snow_depth_uncertainty=5.0,
                         absorption_coefficient=BASE_ABSORPTION_COEFFICIENTS.get(ground_type, {}).get(1000, 0.05),
                         absorption_uncertainty=0.02,
                         sound_speed=343.0,
                         sound_speed_uncertainty=2.0,
                         ground_type=ground_type,
                         wetness_level=0,
-                        is_covered_by_building=(h < 10.0 and ground_type in ["concrete", "brick", "glass", "metal"]),
-                        is_covered_by_vegetation=(ground_type == "grass" and h < 5.0),
+                        is_covered_by_building=is_building,
+                        is_covered_by_vegetation=is_vegetation,
+                        building_facade_material=building_material,
+                        building_facade_config=facade_config if is_building else None,
+                        vegetation_density=0.0,
+                        vegetation_config=None,
+                        crowd_density=0.0,
+                        crowd_config=None,
+                        reflection_phase=0.0,
+                        reflection_phase_uncertainty=0.1,
+                        is_historic_building=is_historic,
+                        building_height_meters=h + 5.0 if is_building else 0.0,
+                        building_stories=int((h + 5.0) / 3.0) if is_building else 0,
+                        window_ratio=0.7 if ground_type == "glass" else (0.3 if is_building else 0.0),
+                        surface_roughness=facade_config.surface_roughness if is_building else 0.1,
                         inversion_quality=InversionQuality.INVALID,
                         last_inversion_time=None
                     )
@@ -584,10 +623,15 @@ class AcousticInversionEngine:
         env_data = {
             "temperature": [],
             "humidity": [],
-            "snow_depth": [],
             "ground_moisture": [],
-            "wind_speed": []
+            "wind_speed": [],
+            "realtime_context": None
         }
+        
+        temp_values = []
+        humid_values = []
+        moist_values = []
+        wind_values = []
         
         for sensor in sensors:
             reading = self._sensor_manager.get_latest_reading(sensor.sensor_id)
@@ -599,28 +643,175 @@ class AcousticInversionEngine:
                     "value": reading.value,
                     "location": sensor.location
                 })
+                temp_values.append(reading.value)
             elif sensor.sensor_type == SensorType.HUMIDITY:
                 env_data["humidity"].append({
                     "value": reading.value,
                     "location": sensor.location
                 })
-            elif sensor.sensor_type == SensorType.SNOW_DEPTH:
-                env_data["snow_depth"].append({
-                    "value": reading.value,
-                    "location": sensor.location
-                })
+                humid_values.append(reading.value)
             elif sensor.sensor_type == SensorType.GROUND_MOISTURE:
                 env_data["ground_moisture"].append({
                     "value": reading.value,
                     "location": sensor.location
                 })
+                moist_values.append(reading.value)
             elif sensor.sensor_type == SensorType.WIND_SPEED:
                 env_data["wind_speed"].append({
                     "value": reading.value,
                     "location": sensor.location
                 })
+                wind_values.append(reading.value)
+        
+        is_realtime = len(temp_values) > 0 or len(humid_values) > 0
+        
+        avg_temp = np.mean(temp_values) if temp_values else 15.0
+        avg_humid = np.mean(humid_values) if humid_values else 55.0
+        avg_moist = np.mean(moist_values) if moist_values else 30.0
+        avg_wind = np.mean(wind_values) if wind_values else 3.0
+        
+        realtime_context = RealTimeEnvironmentalContext(
+            timestamp=datetime.now(),
+            temperature=avg_temp,
+            humidity=avg_humid,
+            wind_speed=avg_wind,
+            ground_moisture=avg_moist,
+            temperature_uncertainty=0.5 if temp_values else 2.0,
+            humidity_uncertainty=2.0 if humid_values else 5.0,
+            wind_speed_uncertainty=0.5 if wind_values else 1.0,
+            is_realtime_data=is_realtime,
+            data_quality="good" if is_realtime else "estimated"
+        )
+        
+        env_data["realtime_context"] = realtime_context
         
         return env_data
+    
+    def _detect_special_event(
+        self,
+        current_time: Optional[datetime] = None
+    ) -> Tuple[SpecialEventType, TimeSensitiveFactor]:
+        if current_time is None:
+            current_time = datetime.now()
+        
+        month = current_time.month
+        day = current_time.day
+        weekday = current_time.weekday()
+        
+        is_weekend = weekday >= 5
+        
+        if month == 5 and 1 <= day <= 5:
+            return SpecialEventType.MAY_DAY_HOLIDAY, CHANGCHUN_SPECIAL_EVENT_CONFIGS[SpecialEventType.MAY_DAY_HOLIDAY]
+        
+        if month == 10 and 1 <= day <= 7:
+            return SpecialEventType.NATIONAL_DAY, CHANGCHUN_SPECIAL_EVENT_CONFIGS[SpecialEventType.NATIONAL_DAY]
+        
+        if month == 1 and (20 <= day <= 31 or 1 <= day <= 15):
+            return SpecialEventType.SPRING_FESTIVAL, CHANGCHUN_SPECIAL_EVENT_CONFIGS[SpecialEventType.SPRING_FESTIVAL]
+        
+        if is_weekend:
+            return SpecialEventType.WEEKEND, CHANGCHUN_SPECIAL_EVENT_CONFIGS[SpecialEventType.WEEKEND]
+        
+        return SpecialEventType.NORMAL, CHANGCHUN_SPECIAL_EVENT_CONFIGS[SpecialEventType.NORMAL]
+    
+    def _partition_grid_by_material(
+        self,
+        grid_cells: List[InversionGridCell],
+        area_id: str
+    ) -> Dict[BuildingFacadeMaterialType, ZoneBasedPartition]:
+        partitions: Dict[BuildingFacadeMaterialType, ZoneBasedPartition] = {}
+        
+        for cell in grid_cells:
+            material = cell.building_facade_material
+            
+            if material not in partitions:
+                config = CHANGCHUN_MATERIAL_GRID_CONFIGS.get(
+                    material,
+                    CHANGCHUN_MATERIAL_GRID_CONFIGS[BuildingFacadeMaterialType.CONCRETE]
+                )
+                
+                partitions[material] = ZoneBasedPartition(
+                    zone_id=f"{area_id}_{material.value}",
+                    material_type=material,
+                    grid_config=config
+                )
+            
+            partitions[material].grid_cells.append(cell)
+        
+        for material, partition in partitions.items():
+            config = partition.grid_config
+            if config:
+                num_cells = len(partition.grid_cells)
+                partition.num_colocation_points = int(500 * num_cells * config.num_colocation_points_factor)
+                partition.num_boundary_points = int(100 * num_cells)
+        
+        return partitions
+    
+    def _generate_material_based_colocation_points(
+        self,
+        partition: ZoneBasedPartition
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        if not partition.grid_cells:
+            return np.array([]), np.array([])
+        
+        config = partition.grid_config
+        if not config:
+            config = CHANGCHUN_MATERIAL_GRID_CONFIGS[BuildingFacadeMaterialType.CONCRETE]
+        
+        all_lats = []
+        all_lons = []
+        all_heights = []
+        
+        for cell in partition.grid_cells:
+            all_lats.append(cell.center[0])
+            all_lons.append(cell.center[1])
+            all_heights.append(cell.center[2])
+        
+        if not all_lats:
+            return np.array([]), np.array([])
+        
+        min_lat, max_lat = min(all_lats), max(all_lats)
+        min_lon, max_lon = min(all_lons), max(all_lons)
+        min_h, max_h = min(all_heights), max(all_heights)
+        
+        if partition.num_colocation_points > 0:
+            colocation_points = np.random.uniform(
+                low=(min_lat, min_lon, min_h),
+                high=(max_lat, max_lon, max_h),
+                size=(partition.num_colocation_points, 3)
+            )
+        else:
+            colocation_points = np.array([])
+        
+        boundary_points = []
+        num_boundary = partition.num_boundary_points // 6
+        
+        for i in range(3):
+            points_min = np.random.uniform(
+                low=(min_lat, min_lon, min_h),
+                high=(max_lat, max_lon, max_h),
+                size=(num_boundary, 3)
+            )
+            points_min[:, i] = [min_lat, min_lon, min_h][i]
+            boundary_points.append(points_min)
+            
+            points_max = np.random.uniform(
+                low=(min_lat, min_lon, min_h),
+                high=(max_lat, max_lon, max_h),
+                size=(num_boundary, 3)
+            )
+            points_max[:, i] = [max_lat, max_lon, max_h][i]
+            boundary_points.append(points_max)
+        
+        if boundary_points:
+            boundary_points_array = np.vstack(boundary_points)
+        else:
+            boundary_points_array = np.array([])
+        
+        partition.colocation_points = colocation_points
+        partition.boundary_points = boundary_points_array
+        
+        return colocation_points, boundary_points_array
     
     def _run_inversion(
         self,
@@ -630,36 +821,64 @@ class AcousticInversionEngine:
         env_data: Dict[str, Any],
         mode: InversionMode
     ) -> Dict[str, Any]:
-        temperature_readings = env_data.get("temperature", [])
-        avg_temperature = 15.0
-        if temperature_readings:
-            avg_temperature = np.mean([r["value"] for r in temperature_readings])
+        realtime_context = env_data.get("realtime_context")
         
-        humidity_readings = env_data.get("humidity", [])
-        avg_humidity = 55.0
-        if humidity_readings:
-            avg_humidity = np.mean([r["value"] for r in humidity_readings])
+        if realtime_context and isinstance(realtime_context, RealTimeEnvironmentalContext):
+            avg_temperature = realtime_context.temperature
+            avg_humidity = realtime_context.humidity
+            avg_moisture = realtime_context.ground_moisture
+            avg_wind_speed = realtime_context.wind_speed
+            is_realtime_data = realtime_context.is_realtime_data
+        else:
+            temperature_readings = env_data.get("temperature", [])
+            avg_temperature = 15.0
+            if temperature_readings:
+                avg_temperature = np.mean([r["value"] for r in temperature_readings])
+            
+            humidity_readings = env_data.get("humidity", [])
+            avg_humidity = 55.0
+            if humidity_readings:
+                avg_humidity = np.mean([r["value"] for r in humidity_readings])
+            
+            moisture_readings = env_data.get("ground_moisture", [])
+            avg_moisture = 30.0
+            if moisture_readings:
+                avg_moisture = np.mean([r["value"] for r in moisture_readings])
+            
+            wind_readings = env_data.get("wind_speed", [])
+            avg_wind_speed = 3.0
+            if wind_readings:
+                avg_wind_speed = np.mean([r["value"] for r in wind_readings])
+            
+            is_realtime_data = False
         
-        moisture_readings = env_data.get("ground_moisture", [])
-        avg_moisture = 30.0
-        if moisture_readings:
-            avg_moisture = np.mean([r["value"] for r in moisture_readings])
-        
-        wind_readings = env_data.get("wind_speed", [])
-        avg_wind_speed = 3.0
-        if wind_readings:
-            avg_wind_speed = np.mean([r["value"] for r in wind_readings])
-        
-        current_month = datetime.now().month
-        current_hour = datetime.now().hour
+        current_time = datetime.now()
+        current_month = current_time.month
+        current_day = current_time.day
+        current_hour = current_time.hour
         
         is_rush_hour = (7 <= current_hour <= 9) or (17 <= current_hour <= 19)
         is_midday = (11 <= current_hour <= 13)
         
+        special_event_type, time_sensitive_factor = self._detect_special_event(current_time)
+        
+        self.logger.info(
+            f"Detected special event: {special_event_type.value}, "
+            f"crowd_multiplier={time_sensitive_factor.crowd_density_multiplier}, "
+            f"is_holiday={time_sensitive_factor.is_holiday}"
+        )
+        
+        material_partitions = self._partition_grid_by_material(grid_cells, "temp_area")
+        
+        for material, partition in material_partitions.items():
+            self._generate_material_based_colocation_points(partition)
+        
         building_facade_stats = {
             "count": 0,
             "materials": {},
-            "avg_absorption": 0.0
+            "avg_absorption": 0.0,
+            "historic_count": 0,
+            "glass_count": 0
         }
         
         vegetation_stats = {
@@ -671,24 +890,51 @@ class AcousticInversionEngine:
         crowd_stats = {
             "count": 0,
             "avg_density": 0.0,
-            "is_rush_hour": is_rush_hour
+            "is_rush_hour": is_rush_hour,
+            "special_event": special_event_type.value,
+            "crowd_multiplier": time_sensitive_factor.crowd_density_multiplier
         }
         
+        grid_config_stats = {}
+        for material, partition in material_partitions.items():
+            if partition.grid_config:
+                grid_config_stats[material.value] = {
+                    "num_cells": len(partition.grid_cells),
+                    "grid_resolution_factor": partition.grid_config.grid_resolution_factor,
+                    "is_high_frequency_resolved": partition.grid_config.is_high_frequency_resolved,
+                    "reflection_phase_weight": partition.grid_config.reflection_phase_constraint_weight,
+                    "absorption_weight": partition.grid_config.absorption_constraint_weight,
+                    "num_colocation_points": partition.num_colocation_points
+                }
+        
         for cell in grid_cells:
-            cell.sound_speed = calculate_sound_speed(avg_temperature, avg_humidity)
-            cell.sound_speed_uncertainty = 1.0 + 0.05 * abs(avg_temperature - 20)
+            if realtime_context and isinstance(realtime_context, RealTimeEnvironmentalContext):
+                cell.sound_speed = realtime_context.get_sound_speed()
+                cell.sound_speed_uncertainty = realtime_context.get_sound_speed_uncertainty()
+            else:
+                cell.sound_speed = calculate_sound_speed(avg_temperature, avg_humidity)
+                cell.sound_speed_uncertainty = 1.0 + 0.05 * abs(avg_temperature - 20)
             
-            if moisture_readings:
-                if avg_moisture < 20:
-                    cell.wetness_level = 0
-                elif avg_moisture < 40:
-                    cell.wetness_level = 1
-                elif avg_moisture < 60:
-                    cell.wetness_level = 2
-                elif avg_moisture < 80:
-                    cell.wetness_level = 3
-                else:
-                    cell.wetness_level = 4
+            if avg_moisture < 20:
+                cell.wetness_level = 0
+            elif avg_moisture < 40:
+                cell.wetness_level = 1
+            elif avg_moisture < 60:
+                cell.wetness_level = 2
+            elif avg_moisture < 80:
+                cell.wetness_level = 3
+            else:
+                cell.wetness_level = 4
+            
+            material_config = CHANGCHUN_MATERIAL_GRID_CONFIGS.get(
+                cell.building_facade_material,
+                CHANGCHUN_MATERIAL_GRID_CONFIGS[BuildingFacadeMaterialType.CONCRETE]
+            )
+            
+            if cell.is_historic_building:
+                cell.surface_roughness = material_config.grid_resolution_factor * 0.5
+            elif cell.building_facade_material == BuildingFacadeMaterialType.GLASS_CURTAIN_WALL:
+                cell.reflection_phase_uncertainty = 0.05
             
             if mode in [InversionMode.BUILDING_FACADE, InversionMode.FREQUENCY_SPECTRUM, InversionMode.COMBINED]:
                 self._invert_building_facade(cell, mode, current_month, current_hour)
@@ -698,6 +944,11 @@ class AcousticInversionEngine:
                     material_type = cell.building_facade_material.value
                     building_facade_stats["materials"][material_type] = building_facade_stats["materials"].get(material_type, 0) + 1
                     building_facade_stats["avg_absorption"] += cell.absorption_coefficient
+                    
+                    if cell.is_historic_building:
+                        building_facade_stats["historic_count"] += 1
+                    if cell.building_facade_material == BuildingFacadeMaterialType.GLASS_CURTAIN_WALL:
+                        building_facade_stats["glass_count"] += 1
             
             if mode in [InversionMode.VEGETATION_ABSORPTION, InversionMode.COMBINED]:
                 self._invert_vegetation_absorption(cell, current_month, avg_humidity)
@@ -708,7 +959,13 @@ class AcousticInversionEngine:
                     vegetation_stats["total_absorption_boost"] += self._calculate_vegetation_absorption_boost(cell)
             
             if mode in [InversionMode.CROWD_DENSITY, InversionMode.COMBINED]:
-                self._invert_crowd_density(cell, current_hour, is_rush_hour, is_midday)
+                self._invert_crowd_density(
+                    cell, 
+                    current_hour, 
+                    is_rush_hour, 
+                    is_midday,
+                    time_sensitive_factor
+                )
                 
                 if cell.crowd_density > 0:
                     crowd_stats["count"] += 1
@@ -716,6 +973,11 @@ class AcousticInversionEngine:
             
             if mode in [InversionMode.FREQUENCY_SPECTRUM, InversionMode.COMBINED]:
                 self._invert_frequency_spectrum(cell, observation_points, observation_values)
+                
+                if cell.building_facade_material == BuildingFacadeMaterialType.GLASS_CURTAIN_WALL:
+                    for freq, freq_abs in cell.frequency_absorption.items():
+                        if freq >= 2000:
+                            freq_abs.reflection_phase *= 1.2
             
             if observation_values is not None and len(observation_values) > 0:
                 self._apply_pinn_correction(cell, observation_points, observation_values, mode)
@@ -724,7 +986,7 @@ class AcousticInversionEngine:
             else:
                 cell.inversion_quality = InversionQuality.FAIR
             
-            cell.last_inversion_time = datetime.now()
+            cell.last_inversion_time = current_time
         
         if building_facade_stats["count"] > 0:
             building_facade_stats["avg_absorption"] /= building_facade_stats["count"]
@@ -742,11 +1004,22 @@ class AcousticInversionEngine:
             "avg_wind_speed": avg_wind_speed,
             "cells_updated": len(grid_cells),
             "current_month": current_month,
+            "current_day": current_day,
             "current_hour": current_hour,
             "is_rush_hour": is_rush_hour,
+            "is_realtime_data": is_realtime_data,
+            "special_event": {
+                "type": special_event_type.value,
+                "is_holiday": time_sensitive_factor.is_holiday,
+                "holiday_name": time_sensitive_factor.holiday_name,
+                "crowd_multiplier": time_sensitive_factor.crowd_density_multiplier,
+                "traffic_multiplier": time_sensitive_factor.traffic_volume_multiplier
+            },
             "building_facade_stats": building_facade_stats,
             "vegetation_stats": vegetation_stats,
-            "crowd_stats": crowd_stats
+            "crowd_stats": crowd_stats,
+            "grid_config_stats": grid_config_stats,
+            "material_partitions_count": len(material_partitions)
         }
     
     def _invert_building_facade(
@@ -957,7 +1230,8 @@ class AcousticInversionEngine:
         cell: InversionGridCell,
         hour: int,
         is_rush_hour: bool,
-        is_midday: bool
+        is_midday: bool,
+        time_sensitive_factor: Optional[TimeSensitiveFactor] = None
     ):
         if cell.is_covered_by_building and cell.center[2] > 5.0:
             cell.crowd_density = 0.0
@@ -979,8 +1253,16 @@ class AcousticInversionEngine:
             crowd_config.people_per_square_meter = 0.1
             crowd_config.density_factor = 1.0
         
+        if time_sensitive_factor:
+            crowd_config.people_per_square_meter *= time_sensitive_factor.crowd_density_multiplier
+            crowd_config.density_factor *= time_sensitive_factor.crowd_density_multiplier
+        
         rand_factor = 0.8 + 0.4 * ((cell.grid_index[0] + cell.grid_index[1]) % 10 / 10.0)
         cell.crowd_density = crowd_config.people_per_square_meter * rand_factor * crowd_config.density_factor
+        
+        if time_sensitive_factor and time_sensitive_factor.is_holiday:
+            holiday_boost = 1.5 if 9 <= hour <= 20 else 0.8
+            cell.crowd_density *= holiday_boost
         
         cell.crowd_config = crowd_config
         

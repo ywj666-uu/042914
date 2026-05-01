@@ -290,6 +290,296 @@ CHANGCHUN_SUMMER_VEGETATION_CONFIG = VegetationDensityConfig(
 )
 
 
+class SpecialEventType(Enum):
+    NORMAL = "normal"
+    MAY_DAY_HOLIDAY = "may_day_holiday"
+    NATIONAL_DAY = "national_day"
+    SPRING_FESTIVAL = "spring_festival"
+    WEEKEND = "weekend"
+
+
+@dataclass
+class TimeSensitiveFactor:
+    event_type: SpecialEventType = SpecialEventType.NORMAL
+    
+    crowd_density_multiplier: float = 1.0
+    
+    traffic_volume_multiplier: float = 1.0
+    
+    commercial_activity_multiplier: float = 1.0
+    
+    is_holiday: bool = False
+    
+    holiday_name: str = ""
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "event_type": self.event_type.value,
+            "crowd_density_multiplier": self.crowd_density_multiplier,
+            "traffic_volume_multiplier": self.traffic_volume_multiplier,
+            "commercial_activity_multiplier": self.commercial_activity_multiplier,
+            "is_holiday": self.is_holiday,
+            "holiday_name": self.holiday_name
+        }
+
+
+CHANGCHUN_SPECIAL_EVENT_CONFIGS: Dict[SpecialEventType, TimeSensitiveFactor] = {
+    SpecialEventType.NORMAL: TimeSensitiveFactor(
+        event_type=SpecialEventType.NORMAL,
+        crowd_density_multiplier=1.0,
+        traffic_volume_multiplier=1.0,
+        commercial_activity_multiplier=1.0,
+        is_holiday=False
+    ),
+    
+    SpecialEventType.WEEKEND: TimeSensitiveFactor(
+        event_type=SpecialEventType.WEEKEND,
+        crowd_density_multiplier=1.5,
+        traffic_volume_multiplier=1.3,
+        commercial_activity_multiplier=1.2,
+        is_holiday=False,
+        holiday_name="周末"
+    ),
+    
+    SpecialEventType.MAY_DAY_HOLIDAY: TimeSensitiveFactor(
+        event_type=SpecialEventType.MAY_DAY_HOLIDAY,
+        crowd_density_multiplier=2.7,
+        traffic_volume_multiplier=1.8,
+        commercial_activity_multiplier=1.5,
+        is_holiday=True,
+        holiday_name="五一国际劳动节"
+    ),
+    
+    SpecialEventType.NATIONAL_DAY: TimeSensitiveFactor(
+        event_type=SpecialEventType.NATIONAL_DAY,
+        crowd_density_multiplier=2.5,
+        traffic_volume_multiplier=1.7,
+        commercial_activity_multiplier=1.4,
+        is_holiday=True,
+        holiday_name="国庆节"
+    ),
+    
+    SpecialEventType.SPRING_FESTIVAL: TimeSensitiveFactor(
+        event_type=SpecialEventType.SPRING_FESTIVAL,
+        crowd_density_multiplier=1.2,
+        traffic_volume_multiplier=0.7,
+        commercial_activity_multiplier=0.5,
+        is_holiday=True,
+        holiday_name="春节"
+    )
+}
+
+
+@dataclass
+class MaterialBasedGridConfig:
+    material_type: BuildingFacadeMaterialType
+    
+    grid_resolution_factor: float = 1.0
+    
+    is_high_frequency_resolved: bool = False
+    
+    reflection_phase_constraint_weight: float = 1.0
+    
+    absorption_constraint_weight: float = 1.0
+    
+    boundary_condition_type: str = "standard"
+    
+    num_colocation_points_factor: float = 1.0
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "material_type": self.material_type.value,
+            "grid_resolution_factor": self.grid_resolution_factor,
+            "is_high_frequency_resolved": self.is_high_frequency_resolved,
+            "reflection_phase_constraint_weight": self.reflection_phase_constraint_weight,
+            "absorption_constraint_weight": self.absorption_constraint_weight,
+            "boundary_condition_type": self.boundary_condition_type,
+            "num_colocation_points_factor": self.num_colocation_points_factor
+        }
+
+
+CHANGCHUN_MATERIAL_GRID_CONFIGS: Dict[BuildingFacadeMaterialType, MaterialBasedGridConfig] = {
+    BuildingFacadeMaterialType.HISTORIC_BUILDING: MaterialBasedGridConfig(
+        material_type=BuildingFacadeMaterialType.HISTORIC_BUILDING,
+        grid_resolution_factor=0.5,
+        is_high_frequency_resolved=True,
+        reflection_phase_constraint_weight=1.5,
+        absorption_constraint_weight=2.0,
+        boundary_condition_type="impedance_high_freq",
+        num_colocation_points_factor=2.0
+    ),
+    
+    BuildingFacadeMaterialType.GLASS_CURTAIN_WALL: MaterialBasedGridConfig(
+        material_type=BuildingFacadeMaterialType.GLASS_CURTAIN_WALL,
+        grid_resolution_factor=0.7,
+        is_high_frequency_resolved=True,
+        reflection_phase_constraint_weight=3.0,
+        absorption_constraint_weight=0.5,
+        boundary_condition_type="rigid_with_phase",
+        num_colocation_points_factor=1.5
+    ),
+    
+    BuildingFacadeMaterialType.BRICK: MaterialBasedGridConfig(
+        material_type=BuildingFacadeMaterialType.BRICK,
+        grid_resolution_factor=1.0,
+        is_high_frequency_resolved=False,
+        reflection_phase_constraint_weight=1.0,
+        absorption_constraint_weight=1.0,
+        boundary_condition_type="standard",
+        num_colocation_points_factor=1.0
+    ),
+    
+    BuildingFacadeMaterialType.CONCRETE: MaterialBasedGridConfig(
+        material_type=BuildingFacadeMaterialType.CONCRETE,
+        grid_resolution_factor=1.0,
+        is_high_frequency_resolved=False,
+        reflection_phase_constraint_weight=1.0,
+        absorption_constraint_weight=1.0,
+        boundary_condition_type="standard",
+        num_colocation_points_factor=1.0
+    ),
+    
+    BuildingFacadeMaterialType.METAL: MaterialBasedGridConfig(
+        material_type=BuildingFacadeMaterialType.METAL,
+        grid_resolution_factor=0.8,
+        is_high_frequency_resolved=False,
+        reflection_phase_constraint_weight=2.0,
+        absorption_constraint_weight=0.3,
+        boundary_condition_type="rigid",
+        num_colocation_points_factor=1.2
+    ),
+    
+    BuildingFacadeMaterialType.STONE: MaterialBasedGridConfig(
+        material_type=BuildingFacadeMaterialType.STONE,
+        grid_resolution_factor=0.9,
+        is_high_frequency_resolved=False,
+        reflection_phase_constraint_weight=1.2,
+        absorption_constraint_weight=1.2,
+        boundary_condition_type="standard",
+        num_colocation_points_factor=1.1
+    ),
+    
+    BuildingFacadeMaterialType.WOOD: MaterialBasedGridConfig(
+        material_type=BuildingFacadeMaterialType.WOOD,
+        grid_resolution_factor=1.0,
+        is_high_frequency_resolved=False,
+        reflection_phase_constraint_weight=1.0,
+        absorption_constraint_weight=1.5,
+        boundary_condition_type="absorptive",
+        num_colocation_points_factor=1.0
+    ),
+    
+    BuildingFacadeMaterialType.COMPOSITE: MaterialBasedGridConfig(
+        material_type=BuildingFacadeMaterialType.COMPOSITE,
+        grid_resolution_factor=1.0,
+        is_high_frequency_resolved=False,
+        reflection_phase_constraint_weight=1.0,
+        absorption_constraint_weight=1.0,
+        boundary_condition_type="standard",
+        num_colocation_points_factor=1.0
+    ),
+    
+    BuildingFacadeMaterialType.TILE: MaterialBasedGridConfig(
+        material_type=BuildingFacadeMaterialType.TILE,
+        grid_resolution_factor=1.0,
+        is_high_frequency_resolved=False,
+        reflection_phase_constraint_weight=1.0,
+        absorption_constraint_weight=1.0,
+        boundary_condition_type="standard",
+        num_colocation_points_factor=1.0
+    )
+}
+
+
+@dataclass
+class ZoneBasedPartition:
+    zone_id: str
+    
+    material_type: BuildingFacadeMaterialType
+    
+    grid_cells: List[Any] = field(default_factory=list)
+    
+    grid_config: Optional[MaterialBasedGridConfig] = None
+    
+    num_colocation_points: int = 0
+    
+    num_boundary_points: int = 0
+    
+    colocation_points: Optional[np.ndarray] = None
+    
+    boundary_points: Optional[np.ndarray] = None
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "zone_id": self.zone_id,
+            "material_type": self.material_type.value,
+            "num_grid_cells": len(self.grid_cells),
+            "num_colocation_points": self.num_colocation_points,
+            "num_boundary_points": self.num_boundary_points,
+            "grid_config": self.grid_config.to_dict() if self.grid_config else None
+        }
+
+
+@dataclass
+class RealTimeEnvironmentalContext:
+    timestamp: datetime
+    
+    temperature: float = 15.0
+    
+    humidity: float = 55.0
+    
+    wind_speed: float = 3.0
+    
+    ground_moisture: float = 30.0
+    
+    temperature_uncertainty: float = 0.5
+    
+    humidity_uncertainty: float = 2.0
+    
+    wind_speed_uncertainty: float = 0.5
+    
+    is_realtime_data: bool = False
+    
+    data_quality: str = "good"
+    
+    def get_sound_speed(self) -> float:
+        T = self.temperature + 273.15
+        c_dry = 331.3 * np.sqrt(T / 273.15)
+        
+        saturation_pressure = 611.21 * np.exp((18.678 * self.temperature) / (234.5 + self.temperature))
+        vapor_pressure = (self.humidity / 100.0) * saturation_pressure
+        Xw = vapor_pressure / 101325.0
+        
+        c = c_dry * (1 + 0.0008 * Xw)
+        
+        return float(c)
+    
+    def get_sound_speed_uncertainty(self) -> float:
+        temp_sensitivity = 0.6
+        humid_sensitivity = 0.01
+        
+        unc_temp = temp_sensitivity * self.temperature_uncertainty
+        unc_humid = humid_sensitivity * self.humidity_uncertainty
+        
+        return float(np.sqrt(unc_temp ** 2 + unc_humid ** 2))
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "timestamp": self.timestamp.isoformat() if self.timestamp else None,
+            "temperature": self.temperature,
+            "humidity": self.humidity,
+            "wind_speed": self.wind_speed,
+            "ground_moisture": self.ground_moisture,
+            "temperature_uncertainty": self.temperature_uncertainty,
+            "humidity_uncertainty": self.humidity_uncertainty,
+            "wind_speed_uncertainty": self.wind_speed_uncertainty,
+            "is_realtime_data": self.is_realtime_data,
+            "data_quality": self.data_quality,
+            "sound_speed": self.get_sound_speed(),
+            "sound_speed_uncertainty": self.get_sound_speed_uncertainty()
+        }
+
+
 @dataclass
 class NeuralNetworkConfig:
     input_dim: int = 3
